@@ -1,0 +1,52 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Practice Quiz</title>
+  <link rel="stylesheet" href="style.css" />
+</head>
+<body>
+  <main class="quiz-card">
+    <!-- Start screen -->
+    <section id="start-screen" class="screen">
+      <h1>🎓 Practice Quiz</h1>
+      <p class="subtitle">Science &amp; Math for Primary 5</p>
+      <button id="start-btn" class="btn btn-primary">Start Quiz</button>
+    </section>
+
+    <!-- Loading screen -->
+    <section id="loading-screen" class="screen hidden">
+      <p id="loading-text" class="loading">⏳ Loading questions...</p>
+      <button id="loading-retry-btn" class="btn btn-primary hidden">Retry</button>
+    </section>
+
+    <!-- Question screen -->
+    <section id="question-screen" class="screen hidden">
+      <header class="quiz-header">
+        <span id="progress" class="progress"></span>
+        <span id="score" class="score"></span>
+      </header>
+      <h2 id="question-text" class="question-text"></h2>
+      <ul id="answers" class="answers"></ul>
+      <p id="explanation" class="explanation hidden"></p>
+      <div class="feedback-row">
+        <p id="feedback" class="feedback"></p>
+        <button id="next-btn" class="btn btn-primary hidden">Next</button>
+      </div>
+    </section>
+
+    <!-- Summary screen -->
+    <section id="summary-screen" class="screen hidden">
+      <h1>🎉 All done!</h1>
+      <p id="final-score" class="final-score"></p>
+      <p id="final-message" class="final-message"></p>
+      <button id="restart-btn" class="btn btn-primary">Retry Quiz</button>
+    </section>
+
+    <p class="back-link"><a href="../">&larr; Back to Portfolio</a></p>
+  </main>
+
+  <script src="app.js"></script>
+</body>
+</html>
