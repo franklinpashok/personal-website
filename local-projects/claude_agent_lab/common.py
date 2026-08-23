@@ -87,6 +87,70 @@ def make_async_client():
         sys.exit("\n" + SETUP_HELP + "\n")
 
 
+# ---------------------------------------------------------------------------
+# What does this model actually accept?
+# ---------------------------------------------------------------------------
+# `effort` and adaptive thinking are not universal. They exist on the current
+# frontier family (Opus 5, Sonnet 5, Fable 5, the 4.6+ line) and are rejected
+# with a 400 -- "This model does not support the effort parameter" -- on older
+# or smaller models such as Haiku 4.5. So `LAB_MODEL=claude-haiku-4-5` used to
+# crash every step.
+#
+# Rather than keep a list of model names in your head and let it rot, ask the
+# Models API. `client.models.retrieve()` returns a `capabilities` object; it is
+# a plain GET, costs no tokens, and we do it once per process.
+
+_CAPS_CACHE: dict[str, object] = {}
+
+
+def capabilities():
+    """The `capabilities` object for MODEL, or None if we could not ask.
+
+    Returning None on failure is deliberate: an offline or unauthenticated run
+    should not die here, it should die at the actual message call with the
+    credential help text.
+    """
+    if MODEL not in _CAPS_CACHE:
+        import anthropic
+
+        try:
+            _CAPS_CACHE[MODEL] = anthropic.Anthropic().models.retrieve(MODEL).capabilities
+        except Exception:
+            _CAPS_CACHE[MODEL] = None
+    return _CAPS_CACHE[MODEL]
+
+
+def effort_options(level: str = "medium") -> dict:
+    """`output_config` kwargs, or {} if this model has no effort knob.
+
+    Spread into the request:  client.messages.create(..., **effort_options())
+    """
+    caps = capabilities()
+    if caps and caps.effort and caps.effort.supported:
+        return {"output_config": {"effort": level}}
+    return {}
+
+
+def thinking_options(show_thinking: bool = False) -> dict:
+    """`thinking` kwargs, or {} if this model has no adaptive thinking.
+
+    On Claude Opus 5 thinking is ON by default, so omitting the parameter is
+    the same as asking for adaptive. What is off by default is *showing* it:
+    display is "omitted", so thinking blocks arrive with empty text.
+    """
+    caps = capabilities()
+    if caps and caps.thinking and caps.thinking.types.adaptive.supported:
+        return {
+            "thinking": {
+                "type": "adaptive",
+                "display": "summarized" if show_thinking else "omitted",
+            }
+        }
+    if show_thinking:
+        log(f"note: {MODEL} does not support adaptive thinking -- ignoring --show-thinking")
+    return {}
+
+
 @contextlib.contextmanager
 def api_errors():
     """Turn the two most common failures into readable messages.

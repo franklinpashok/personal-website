@@ -103,7 +103,7 @@ def main() -> None:
                     ),
                 }
             ],
-            output_config={"effort": "medium"},
+            **common.effort_options(),
         )
 
     meter.add(response)

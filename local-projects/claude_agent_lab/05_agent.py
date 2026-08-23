@@ -121,7 +121,7 @@ async def run_turn(client, tools, history: list, meter) -> list:
         # A copy: we append to `history` while the runner is still iterating,
         # and the runner should not see those appends mid-loop.
         messages=list(history),
-        output_config={"effort": "medium"},
+        **common.effort_options(),
     )
 
     final = None

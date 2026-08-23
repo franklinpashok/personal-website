@@ -54,17 +54,18 @@ def main() -> None:
                 "know something, say so plainly instead of guessing."
             ),
             messages=[{"role": "user", "content": question}],
-            # On Claude Opus 5 thinking is ON by default -- omitting this
-            # parameter entirely still runs adaptive thinking. What is off by
-            # default is *showing* it: display is "omitted", so thinking blocks
-            # arrive with empty text. Ask for a summary to see the reasoning.
-            thinking={
-                "type": "adaptive",
-                "display": "summarized" if show_thinking else "omitted",
-            },
-            # effort controls how much thinking and how many tokens Claude
-            # spends: low | medium | high | xhigh | max. Default is high.
-            output_config={"effort": "medium"},
+            # Two tuning knobs, spread in as kwargs:
+            #
+            #   thinking -- on Claude Opus 5 adaptive thinking is ON by default;
+            #     what is off is *showing* it, so ask for a summary to read it.
+            #   effort   -- how much thinking and how many tokens Claude spends:
+            #     low | medium | high | xhigh | max. Default is high.
+            #
+            # Neither exists on every model, which is why they come from
+            # common.py: it asks the Models API what MODEL supports and returns
+            # an empty dict when the answer is "not this one". See common.py.
+            **common.thinking_options(show_thinking),
+            **common.effort_options(),
         )
 
     meter.add(response)

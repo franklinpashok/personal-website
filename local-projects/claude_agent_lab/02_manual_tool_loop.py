@@ -133,7 +133,7 @@ def main() -> None:
                 ),
                 tools=TOOLS,
                 messages=messages,
-                output_config={"effort": "medium"},
+                **common.effort_options(),
             )
         meter.add(response)
 

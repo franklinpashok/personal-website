@@ -91,6 +91,12 @@ Opus 5 rates. To iterate more cheaply:
 LAB_MODEL=claude-haiku-4-5 python 03_rag_single_call.py
 ```
 
+Cheaper models are also less capable *and* accept fewer parameters — Haiku 4.5
+has no `effort` knob and no adaptive thinking, and sending either returns a 400.
+`common.py` asks the Models API which knobs the configured model supports and
+drops the ones it does not, so the steps run on any model; the dollar figure
+each step prints is hardcoded to Opus 5 rates, so ignore it when you override.
+
 ---
 
 ## The steps
@@ -267,3 +273,263 @@ what the "Serverless Dynamic Backend" card on the projects page describes.
 | `retrieval.py` | Load → chunk → embed → search, longhand. Runnable on its own. |
 | `corpus/` | Five documents about this repository's AWS setup. |
 | `requirements.txt` | `anthropic[mcp]` and `mcp`. Python 3.10+. |
+
+---
+---
+
+# Appendix — reference
+
+Everything above teaches the concepts. This appendix answers the mechanical
+questions: what depends on what, what each script actually does when it runs,
+what crosses the network, and how to test the whole lab.
+
+## A. Module dependency map
+
+The numbered scripts are thin. The two unnumbered files hold the machinery, and
+**both of them are dependency-free** — `common.py` and `retrieval.py` import
+nothing from the numbered steps, which is what lets you run and test them alone.
+
+```
+                       corpus/*.md   (5 markdown files, plain data)
+                            │
+                            ▼
+  common.py  ◄────────  retrieval.py
+  (client,               (load → chunk → embed → search)
+   meter,                      │
+   logging)                    │
+      │                        │
+      ├──────────┬─────────────┼──────────────┬──────────────┐
+      ▼          ▼             ▼              ▼              ▼
+     01         02            03        04_mcp_server   ── spawned as ──┐
+   single    tool loop       RAG        (imports both)    a subprocess  │
+    call    (+retrieval)  (+retrieval)                                  │
+                                                                        │
+                              04_mcp_client  ◄───── JSON-RPC/stdio ─────┤
+                              05_agent       ◄───────────────────────────┘
+```
+
+Read the important consequence off that diagram: **`04_mcp_client.py` and
+`05_agent.py` never import `retrieval.py`.** They reach retrieval only by
+launching `04_mcp_server.py` as a subprocess and talking JSON-RPC to it. That
+process boundary *is* MCP. Confirm it yourself:
+
+```bash
+grep -n "^import\|^from" 05_agent.py     # no `retrieval` anywhere
+```
+
+**Reading order — follow dependencies, not numbers:**
+
+| # | File | Why here |
+|---|---|---|
+| 1 | `common.py` | Every step imports it. Read once, then forget it — it is a client factory, an error handler and a token meter. |
+| 2 | `retrieval.py` | The whole of RAG's "R". Steps 03–05 are unreadable until this makes sense. |
+| 3 | `corpus/01-hosting-and-delivery.md` | Skim one document so you know what the answers are grounded in. |
+| 4 | `01` → `02` → `03` | Each adds one idea to the last. |
+| 5 | `04_mcp_server.py` → `04_mcp_client.py` | Server before client: the client's job only makes sense once you have seen what it is discovering. |
+| 6 | `05_agent.py` | Assembly, no new primitives. |
+
+## B. Package dependencies
+
+`requirements.txt` is two lines. Everything else in `venv/` is a transitive
+dependency pulled in by those two.
+
+| Package | Direct or transitive | Needed by | What it does here |
+|---|---|---|---|
+| `anthropic>=1.0.0` | direct | 01–05 | The Claude SDK. `Anthropic()` / `AsyncAnthropic()` clients, typed errors, `beta_async_tool`, and the tool runner in step 05. |
+| `anthropic[mcp]` extra | direct | 04, 05 | Adds `anthropic.lib.tools.mcp.async_mcp_tool` — the bridge that converts an MCP tool into a Claude tool definition. |
+| `mcp>=2.0.0` | direct | 04, 05 | The protocol implementation. `MCPServer` on the server side; `ClientSession` + `stdio_client` on the client side. |
+| `httpx2` | transitive (of `anthropic`) | all | HTTP transport for the API calls. |
+| `pydantic` | transitive (of `anthropic`, `mcp`) | all | Response model validation. |
+| `jsonschema` | transitive (of `mcp`) | 04, 05 | Validates tool-call arguments against the schemas generated from your function signatures. |
+| **stdlib only** | — | `retrieval.py` | `json`, `math`, `re`, `urllib`, `collections`, `dataclasses`, `pathlib`. No numpy, no LangChain, no vector DB. |
+
+**Non-Python dependencies:**
+
+| Dependency | Required? | Consequence if missing |
+|---|---|---|
+| Python **3.10+** | yes | `mcp` requires it; the `X \| None` type syntax in `retrieval.py` needs it. This venv runs 3.12.3. |
+| **Ollama** running `nomic-embed-text` | **no** | Steps 03–05 silently fall back to TF-IDF and print a note. Answers get noticeably worse. Not an error. |
+| **Claude API credentials** | for 01–05 only | Scripts exit with the `SETUP_HELP` text, not a stack trace. `retrieval.py` and `--inspect` still work. |
+| Internet access | for the API call only | Corpus reads are local; Ollama is `localhost`. |
+
+## C. How a step-03 run actually works
+
+The question is a **hardcoded default**, at `03_rag_single_call.py:46`:
+
+```python
+QUESTION = (
+    "Why does the root Terraform configuration declare a second AWS provider "
+    "aliased to us-east-1, and what breaks without it?"
+)
+```
+
+Line 66 overrides it with anything you pass on the command line, so the constant
+only decides what happens when you supply no argument:
+
+```python
+question = " ".join(a for a in sys.argv[1:] if not a.startswith("--")) or QUESTION
+```
+
+```bash
+python 03_rag_single_call.py "how does CI authenticate to AWS?"
+```
+
+**Where the answer comes from — the eight things a run does:**
+
+1. `Index()` reads all five files in `corpus/` — plain local markdown.
+2. Each document is split on blank lines and packed into ~900-character chunks
+   with 150 characters of overlap → **14 chunks**.
+3. Every chunk gets a citation label, `doc_id#ordinal`, e.g.
+   `01-hosting-and-delivery#3`, and is prefixed with its document title.
+4. All 14 chunks are POSTed **in one batch** to `http://localhost:11434/api/embed`
+   and come back as 768-dimensional vectors.
+5. The question is embedded the same way.
+6. `cosine()` scores the question vector against all 14 chunk vectors in a plain
+   Python loop. The top **4** win (`TOP_K`).
+7. `format_hits()` wraps each winner in a `<passage source="..." relevance="...">`
+   tag, and that block is pasted into the user message *above* the question.
+8. **One** `client.messages.create()` call. The `SYSTEM` prompt at line 53 orders
+   Claude to cite the source label and to refuse rather than fill gaps from
+   general knowledge.
+
+So the citation `[01-hosting-and-delivery#3]` in the answer decodes to: chunk 3
+of `corpus/01-hosting-and-delivery.md`, which contains the sentence
+"**CloudFront requires its certificate to live in `us-east-1`**". You can open
+the file and check. That traceability is the entire point of the labels.
+
+**What crosses the network:**
+
+| Stage | Destination | Leaves your machine? |
+|---|---|---|
+| Load corpus | `corpus/*.md` on disk | No |
+| Embed chunks + question | `http://localhost:11434` (Ollama) | No — loopback |
+| Generate the answer | `api.anthropic.com` | **Yes** |
+
+Only the final prompt — system prompt + 4 passages + your question — is sent to
+Claude. That is the ~1,000 input tokens the meter reports. **Nothing searches the
+web.** There is no web-search tool in any of these scripts; the model's only
+information about your infrastructure is what retrieval pasted in front of it.
+
+## D. Testing the scripts
+
+### D.1 Tests that cost nothing
+
+No API key, no charges, no network beyond localhost. Run these first — if one
+fails, the paid steps will fail too, and this is where you find out cheaply.
+
+```bash
+source venv/bin/activate
+
+# 1. Dependencies resolve, and Python is new enough.
+#    (`mcp` exposes no __version__, so ask pip rather than the module.)
+python -c "import anthropic, mcp; print('anthropic', anthropic.__version__)"
+pip show mcp | head -2
+python --version                      # must be 3.10+
+
+# 2. Corpus loads and chunks. Expect: 14 chunks from 5 documents.
+python -c "from retrieval import build_chunks; c=build_chunks(); \
+print(len(c), 'chunks'); print(sorted({x.doc_id for x in c}))"
+
+# 3. Which embedder is live? The line names the embedder outright:
+#      768-dimensional  + "ollama nomic-embed-text"  -> Ollama is up
+#      611-dimensional  + "tfidf"                    -> fallback in use
+#    (TF-IDF's dimension is the corpus vocabulary size, so it moves if you
+#     edit corpus/. Read the embedder name, not the number.)
+python -c "from retrieval import Index; print(Index().describe())"
+
+# 4. Retrieval end to end, ranked and scored.
+python retrieval.py "why does the certificate need us-east-1?"
+
+# 5. See the exact text that would be sent to Claude.
+python -c "from retrieval import Index, format_hits; \
+print(format_hits(Index().search('why us-east-1?', k=4)))"
+
+# 6. MCP discovery — handshake and tool schemas, no model involved.
+python 04_mcp_client.py --inspect
+```
+
+Test 6 is the one worth staring at: the tool names, descriptions and JSON
+Schemas it prints were generated from the **function signatures and docstrings**
+in `04_mcp_server.py`. Nothing was hand-written.
+
+### D.2 Tests that call the API
+
+Each costs a fraction of a cent. Add `LAB_MODEL=claude-haiku-4-5` in front of
+any of them to iterate more cheaply (the printed dollar figure is hardcoded to
+Opus 5 rates, so ignore it when you override).
+
+| Command | What it exercises | Pass looks like |
+|---|---|---|
+| `python 01_single_call.py` | Credentials, one request/response, typed content blocks | A fluent answer that is **wrong or vague** — it has never seen your repo. That is the intended result. |
+| `python 01_single_call.py --show-thinking` | `thinking_options()` capability probe | Summarized thinking blocks appear. On a model without adaptive thinking you get a `note:` line instead of a 400. |
+| `python 02_manual_tool_loop.py` | The hand-written tool loop | Several API calls; tool calls logged; note the large input-token total from reading whole documents. |
+| `python 03_rag_single_call.py` | Retrieval + one call | One API call, ~1k input tokens, answer cites `[doc#n]` labels. |
+| `python 04_mcp_client.py` | Subprocess server + tool bridge + loop | Same class of answer as 03, but the tools came from another process. |
+| `python 05_agent.py "what stops CI from escalating its own privileges?"` | Full agent, model-driven control flow | The model chooses how many searches to run. |
+
+### D.3 Diagnostic tests — make it fail on purpose
+
+These teach more than the passing runs, because they isolate *which component*
+is responsible for a bad answer.
+
+```bash
+# Degrade retrieval, hold the model constant. Ask in words the corpus
+# does not literally use — TF-IDF cannot match them, Ollama can.
+LAB_EMBEDDINGS=tfidf python retrieval.py "which region holds the TLS cert"
+LAB_EMBEDDINGS=ollama python retrieval.py "which region holds the TLS cert"
+
+# Now the same contrast with the API in play. The answer gets worse and
+# Claude did nothing differently — retrieval handed it worse passages.
+LAB_EMBEDDINGS=tfidf python 03_rag_single_call.py
+
+# Ask something the corpus cannot answer. The system prompt should make it
+# say what is missing rather than invent a number.
+python 03_rag_single_call.py "what is the monthly AWS bill?"
+
+# Credential handling: a readable message, not a stack trace.
+ANTHROPIC_API_KEY=invalid python 01_single_call.py
+
+# Ollama down: a `note:` line and a TF-IDF fallback, not a crash.
+OLLAMA_URL=http://localhost:9 python retrieval.py "anything"
+```
+
+The `python 03_rag_single_call.py "what is the monthly AWS bill?"` case is the
+sharpest contrast with step 01 — same model, same API, but grounding turns a
+confident guess into an honest "the passages do not contain this".
+
+### D.4 Comparisons worth running
+
+The lab's argument is made by differences, not by any single run.
+
+```bash
+# RAG removed machinery rather than adding it.
+diff 02_manual_tool_loop.py 03_rag_single_call.py
+
+# Token cost of whole documents vs. retrieved passages.
+python 02_manual_tool_loop.py 2>&1 | grep "input tokens"
+python 03_rag_single_call.py  2>&1 | grep "input tokens"
+```
+
+### D.5 Environment variables
+
+Every knob in the lab, in one place.
+
+| Variable | Default | Effect |
+|---|---|---|
+| `ANTHROPIC_API_KEY` | unset | Credentials. Falls back to `ANTHROPIC_AUTH_TOKEN`, then the active `ant auth login` profile. |
+| `LAB_MODEL` | `claude-opus-5` | Which model the steps call. |
+| `LAB_EMBEDDINGS` | `auto` | `ollama`, `tfidf`, or `auto` (Ollama if it responds, else TF-IDF). |
+| `LAB_EMBED_MODEL` | `nomic-embed-text` | Which Ollama embedding model to use. |
+| `OLLAMA_URL` | `http://localhost:11434` | Where to reach Ollama. |
+
+### D.6 Two gotchas that produce confusing failures
+
+**Diagnostics go to stderr, answers go to stdout.** That is deliberate — step
+04's server speaks JSON-RPC over stdout, and one stray `print()` corrupts the
+stream. So `python 03_rag_single_call.py > out.txt` captures *only the answer*
+and the banner still appears on your terminal. Use `2>&1` to capture both.
+
+**Step 05 writes a file.** `save_note` appends to `agent_notes.md` in this
+directory (gitignored). It is the only tool in the lab with a side effect, which
+is exactly why it is there — every other tool is read-only and safe to let a
+model call freely.

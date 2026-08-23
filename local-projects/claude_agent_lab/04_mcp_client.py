@@ -112,7 +112,7 @@ async def main() -> None:
                 system=SYSTEM,
                 tools=claude_tools,
                 messages=[{"role": "user", "content": question}],
-                output_config={"effort": "medium"},
+                **common.effort_options(),
             )
 
             final = None
