@@ -11,8 +11,14 @@ A personal portfolio site plus the AWS infrastructure that hosts it, all managed
 - `my_personal_site/` — the static website (plain HTML/CSS/JS, no build step). This directory is synced verbatim to S3.
 - `infra/site-setup/` — the **root Terraform configuration**. This is the only place `terraform` is run; it wires the reusable modules together.
 - `modules/base/` — reusable Terraform modules consumed by the root config: `static_site`, `document_ai`, `iam_github_oidc`, `route53`.
-- `projects/local_docs_ai/` — a standalone, fully local RAG app (Streamlit + LangChain + Ollama). Unrelated to the website infra; runs only on the developer's machine.
+- `local-projects/` — standalone applications that run on the developer's machine and are **not** published to the website. Nothing here is deployed by CI.
+  - `local_docs_ai/` — a fully local RAG app (Streamlit + LangChain + Ollama).
+  - `claude_agent_lab/` — a five-step teaching lab building up to a Claude agent with RAG and MCP.
 - `.github/workflows/` — two CI pipelines (see below).
+
+Note the two directories named "projects": `local-projects/` is source code that
+runs locally, while `my_personal_site/projects/` is published web content served
+at `/projects/`. Anything placed under `my_personal_site/` is public.
 
 ## Commands
 
@@ -27,13 +33,27 @@ State lives in Terraform Cloud, not S3 — `TF_TOKEN_app_terraform_io` must be s
 
 ### Local docs AI app
 ```bash
-cd projects/local_docs_ai
+cd local-projects/local_docs_ai
 python3 -m venv venv && source venv/bin/activate
 pip install -r requirements.txt
 ollama pull mistral-nemo && ollama pull nomic-embed-text   # see readme.md for model options
 streamlit run app.py        # serves on http://localhost:8501
 ```
 The active model is set by the `MODEL_NAME` constant near the top of `app.py`.
+
+### Claude agent lab
+```bash
+cd local-projects/claude_agent_lab
+python3 -m venv venv && source venv/bin/activate
+pip install -r requirements.txt
+export ANTHROPIC_API_KEY=sk-ant-...   # or: ant auth login
+python 01_single_call.py              # then 02, 03, 04_mcp_client, 05_agent
+```
+Five numbered steps building up to an agent: single call → manual tool loop →
+RAG → MCP → agent. `python retrieval.py "<query>"` and
+`python 04_mcp_client.py --inspect` both run without credentials or cost. The
+model is `claude-opus-5`, overridable with `LAB_MODEL`; embeddings come from
+Ollama `nomic-embed-text` with a pure-Python TF-IDF fallback.
 
 ### Website
 No build/test tooling. To preview locally, serve `my_personal_site/` over HTTP (e.g. `python3 -m http.server` from that directory) — `file://` breaks the navbar because `main.js` fetches `/assets/components/nav.html` via an absolute path.

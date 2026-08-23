@@ -175,7 +175,7 @@
                         <li><strong>Privacy:</strong> Uses ephemeral in-memory vector storage (ChromaDB) to ensure data is wiped instantly after analysis.</li>
                     </ul>
 
-                    <a href="https://github.com/franklinpashok/personal-website/tree/main/projects/local_docs_ai" target="_blank" style="text-decoration: none; display: inline-flex; align-items: center; gap: 5px; font-weight: bold; color: #3498db; font-size: 0.95rem;">
+                    <a href="https://github.com/franklinpashok/personal-website/tree/main/local-projects/local_docs_ai" target="_blank" style="text-decoration: none; display: inline-flex; align-items: center; gap: 5px; font-weight: bold; color: #3498db; font-size: 0.95rem;">
                         <span style="font-size: 1.2rem;">📂</span> View Source Code
                     </a>
                 </div>
@@ -190,7 +190,43 @@
                 </div>
             </div>
 
-            <div class="project-card" style="border-left: 4px solid #ef6c00;"> 
+            <div class="project-card" style="border-left: 4px solid #0891b2;">
+                <div class="project-header">
+                    <h3 class="project-title">
+                        Claude Agent Lab <span style="font-size: 1.1rem;">🧪</span>
+                    </h3>
+                    <span class="project-status status-completed" style="background-color: #e0f7fa; color: #00838f;">Runs Locally</span>
+                </div>
+
+                <div class="project-description">
+                    <p><strong>Learning by Building:</strong> A five-step lab that builds up from a single Claude API call to a working AI agent, adding exactly one concept per step — written to make <strong>RAG</strong> and <strong>MCP</strong> concrete rather than abstract.</p>
+
+                    <ul style="padding-left: 20px; margin-top: 10px; margin-bottom: 15px;">
+                        <li><strong>The Agent Loop:</strong> Written by hand first — request, execute tool, feed result back, repeat — before handing it to the SDK's tool runner. Every agent framework is a wrapper around this.</li>
+                        <li><strong>RAG From Scratch:</strong> Load, chunk, embed, cosine search — no vector database and no LangChain, so the mechanics stay visible. Embeddings run locally via Ollama, with a pure-Python TF-IDF fallback.</li>
+                        <li><strong>Model Context Protocol:</strong> A standalone MCP server exposing the retrieval tools, discovered over JSON-RPC by the agent — and by Claude Code, unchanged.</li>
+                    </ul>
+
+                    <div style="background: #f0fdff; padding: 10px 15px; border-radius: 6px; border-left: 3px solid #0891b2; margin-bottom: 20px;">
+                        <strong style="font-size: 0.9rem; color: #2c3e50;">🔍 Self-Referential Corpus:</strong>
+                        <p style="margin: 5px 0 0 0; font-size: 0.9rem; color: #555;">The agent retrieves over five documents describing <em>this very repository's</em> AWS setup — hosting, CI/CD, IAM boundaries, the document-AI pipeline. Every answer can be checked against something already known to be true, which is far harder with a generic sample dataset.</p>
+                    </div>
+
+                    <a href="https://github.com/franklinpashok/personal-website/tree/main/local-projects/claude_agent_lab" target="_blank" style="text-decoration: none; display: inline-flex; align-items: center; gap: 5px; font-weight: bold; color: #3498db; font-size: 0.95rem;">
+                        <span style="font-size: 1.2rem;">📂</span> View Source Code
+                    </a>
+                </div>
+
+                <div class="tech-stack">
+                    <span class="tech-tag" style="background-color: #e0f7fa; color: #00838f; border-color: #b2ebf2;">Claude API</span>
+                    <span class="tech-tag" style="background-color: #e0f7fa; color: #00838f; border-color: #b2ebf2;">MCP</span>
+                    <span class="tech-tag" style="background-color: #e3f2fd; color: #007bff; border-color: #b3d7ff;">RAG</span>
+                    <span class="tech-tag">Python</span>
+                    <span class="tech-tag">Ollama</span>
+                </div>
+            </div>
+
+            <div class="project-card" style="border-left: 4px solid #ef6c00;">
                 <div class="project-header">
                     <h3 class="project-title">Serverless Dynamic Backend</h3>
                     <span class="project-status status-upcoming">Upcoming</span>

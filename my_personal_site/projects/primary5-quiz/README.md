@@ -13,7 +13,7 @@ from the same S3 + CloudFront distribution as the rest of the site, under
 
 > **Note:** This folder must stay under `my_personal_site/` — that directory is
 > the only thing synced to S3 by the `deploy-site.yaml` pipeline. Moving it to
-> the top-level `projects/` folder would remove it from the live site.
+> the top-level `local-projects/` folder would remove it from the live site.
 
 ## How it works
 
