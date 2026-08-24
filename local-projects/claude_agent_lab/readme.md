@@ -234,6 +234,280 @@ client. Nothing in `04_mcp_server.py` knows or cares which one is calling.
 
 ---
 
+## Learning Notes: The Five Steps Explained 📚
+
+This section summarizes what each step teaches and how they build on each other.
+
+### The Progression: From Guessing to Intelligence
+
+| Step | What It Does | Key Insight | Input Tokens | API Calls |
+|------|---|---|---|---|
+| **01** | Single API call | Claude guesses without data | ~82 | 1 |
+| **02** | Manual tool loop | Agent reads full documents | ~3,830 | 3 |
+| **03** | RAG retrieval | Retrieve *only* relevant passages | ~1,480 | 1 |
+| **04** | Claude controls tools | Claude decides what to search for | ~6,000 | 2+ |
+| **05** | Full agent + history | Conversation memory + mixed tools | ~5,800 | 2+ |
+
+**The pattern:** Token count ≠ quality. Step 03 uses fewer tokens than Step 02 but gives better answers. Step 04 uses more tokens because Claude makes intelligent retrieval decisions.
+
+### RAG Explained Simply
+
+**RAG = Retrieval-Augmented Generation.** It's not a framework or an API parameter. It's a pattern:
+
+1. **Retrieve** — Search your own documents for relevant passages (semantic search via embeddings)
+2. **Augment** — Paste those passages into the prompt
+3. **Generate** — Claude answers based on the grounded context, not general knowledge
+
+**The embedding process:**
+- Text is converted to vectors (numbers representing meaning)
+- Your question is converted the same way
+- The system finds passages with *similar meaning*, not just matching keywords
+- Top results are retrieved and passed to Claude
+
+**Key insight:** In Step 03, you asked "why does the certificate need us-east-1?" and found the answer even though the corpus says "CloudFront requires its certificate to live in us-east-1". That's semantic search — it understands meaning, not keywords.
+
+**RAG Limitations:**
+- ❌ Cannot analyze code structure or dependencies (treats code as text)
+- ❌ Only knows what's in the knowledge base
+- ❌ Quality depends entirely on retrieval quality ("garbage in, garbage out")
+- ✅ Best for documents, PDFs, Markdown, wikis, manuals
+- ✅ Grounds answers in verifiable sources
+
+### MCP Explained: It's Not an API Call
+
+**MCP = Model Context Protocol.** This is a common source of confusion. MCP is **not**:
+- ❌ A way to call Claude
+- ❌ An AI feature
+- ❌ A replacement for the Claude API
+
+**MCP is** a standard for tool discovery between *your processes*. Here's the flow:
+
+```
+Your Code  →  Discovers tools from  →  MCP Server (separate process)
+                    ↓
+         Converts those tools to Claude tool definitions
+                    ↓
+         Uses them in a regular messages.create() API call
+```
+
+**Why it matters:**
+- Without MCP: You hardcode tools in your agent code
+- With MCP: Tools come from a reusable server that works everywhere (Step 04's server plugs into Claude Code with zero changes)
+
+**The breakthrough:** That same `04_mcp_server.py` runs unchanged in your terminal, in Claude Code, or anywhere else that supports MCP. You don't rewrite the server for each client.
+
+### Step-by-Step Breakdown
+
+#### Step 01 — The Baseline
+```bash
+python 01_single_call.py
+```
+- One API call, one response
+- Claude has never seen your repository
+- Answer is a **confident guess** (the problem the rest solves)
+- Key learning: `response.content` is a list of blocks (text, thinking, tool-use), not a string
+
+**Expected output:** An educated guess about why you might need a second AWS provider, grounded in general knowledge of CloudFront.
+
+#### Step 02 — The Agent Loop (Manual)
+```bash
+python 02_manual_tool_loop.py
+```
+- Claude is given tools (access to documents)
+- Claude decides which tool to call
+- You run the tool and feed results back
+- Repeat until Claude says "end_turn"
+- **All agent frameworks are wrappers around this pattern**
+
+**Key learnings:**
+- Always append the *whole* `response.content`, not just the text
+- Match every `tool_result` to its `tool_use_id`
+- Return parallel results in a *single* user message
+- Note the **large token count** (3,830) because it reads whole documents
+
+**Expected output:** Correct answer about the certificate requirement, but Claude had to read entire documents to find it.
+
+#### Step 03 — RAG (Retrieval Only)
+```bash
+python 03_rag_single_call.py
+LAB_EMBEDDINGS=tfidf python 03_rag_single_call.py    # watch it degrade
+```
+- Retrieve relevant passages locally (no API call yet)
+- Paste only those passages into the prompt
+- Make **one** API call
+- Claude answers based on grounded context
+
+**Key learnings:**
+- 62% fewer input tokens than Step 02 (1,480 vs 3,830)
+- Same answer quality with less context
+- Run with TF-IDF to see how retrieval quality affects answers
+- Most "the model is dumb" bugs in RAG systems are actually retrieval bugs
+
+**Expected output:** Same correct answer with citations like `[01-hosting-and-delivery#3]`, and dramatically fewer tokens.
+
+#### Step 04 — MCP Tools (Claude Controls Retrieval)
+```bash
+python 04_mcp_client.py --inspect     # see the tool schemas
+python 04_mcp_client.py               # full run
+```
+- Server exposes three tools via MCP: `search_docs`, `list_documents`, `read_document`
+- Client discovers these tools and converts them to Claude tool definitions
+- Claude decides when and how many times to search
+- Tools come from a separate, reusable process
+
+**Key learnings:**
+- Claude might search twice with different keywords
+- MCP is entirely on "your side of the wire" — Claude never speaks MCP directly
+- The tool schemas are auto-generated from function signatures and docstrings
+- That same server can plug into Claude Code with `.mcp.json` (zero changes)
+
+**Expected output:** Claude makes 2 searches (different phrasings), finding better context than a single fixed search.
+
+#### Step 05 — Full Agent
+```bash
+python 05_agent.py "How does the permission boundary prevent escalation?"
+python 05_agent.py  # interactive mode
+```
+- Combines MCP tools + local tools (like `save_note`)
+- Conversation history carried across turns (follow-ups work)
+- Claude runs the full loop, mixing tool calls and responses
+
+**Try this sequence:**
+```
+> What stops CI from escalating its own privileges?
+> And how does that interact with the Document AI lambda?
+> Save that as a note called 'iam recap'
+```
+
+**Key learnings:**
+- Second question is meaningless without the first — that's memory
+- `save_note` is a plain Python function turned into a tool by a decorator
+- Claude can't tell MCP tools from local tools — they're all just tools
+- History mirroring: the code rebuilds message history as it goes, so the next turn has memory
+
+**Expected output:** Three-turn conversation where Claude references earlier answers, then saves a note to `agent_notes.md` (gitignored).
+
+### Common Questions Answered
+
+**Q: Does this need Ollama?**  
+A: No. Steps 01-05 all work without Ollama. Steps 03-05 fall back to TF-IDF (pure Python, no dependencies). Answers are noticeably worse, but nothing breaks.
+
+**Q: Why is the corpus 5 markdown files, not my actual Terraform?**  
+A: By design. You can verify every answer against what you know is true. If it indexed live Terraform, you'd have no reference to check against. RAG indexes what you give it — it's not a code analyzer.
+
+**Q: Can RAG analyze code?**  
+A: RAG treats code as text and finds similar passages. It can't understand structure, dependencies, or execution flow. For code analysis, you'd use different tools (AST parsing, type checking, linters, live inspection).
+
+**Q: How is this different from LangChain?**  
+A: LangChain wraps all these concepts. This lab shows the underlying mechanics so frameworks don't look like magic. After this, LangChain is a reasonable optimization.
+
+**Q: Why does every step use `messages.create()`?**  
+A: There's no separate "agent API." All five steps use the same Claude API endpoint with progressively richer payloads (more tools, more history, smarter retrieval). You don't move up to a different API.
+
+### Support Scripts: retrieval.py and common.py
+
+These two files are the infrastructure that makes the numbered steps stay focused.
+
+#### retrieval.py — The "R" in RAG (No Cost, No API Key Needed)
+
+This file demonstrates the entire retrieval pipeline in ~300 lines: **LOAD → CHUNK → EMBED → SEARCH**.
+
+**Run it standalone:**
+```bash
+python retrieval.py                              # default question
+python retrieval.py "why does the certificate need us-east-1?"
+python retrieval.py "how does CI authenticate to AWS?"
+```
+
+**What it does:**
+1. **LOAD** — Reads all 5 markdown files from `corpus/`
+2. **CHUNK** — Splits them into ~900-character passages with overlap (keeps context together)
+3. **EMBED** — Converts each passage to vectors using either Ollama or TF-IDF
+4. **SEARCH** — Embeds your question and returns the top 4 most similar passages
+
+**Key insight:** This is completely free and requires no API key. It's what Steps 03, 04, and 05 use under the hood.
+
+**Two embedding backends (compare them!):**
+```bash
+python retrieval.py "certificate region"          # neural embeddings via Ollama
+LAB_EMBEDDINGS=tfidf python retrieval.py "certificate region"  # lexical matching
+```
+
+Watch how Ollama finds semantic matches (understands "certificate" + "region" = us-east-1 requirement) while TF-IDF only matches exact words. This teaches why neural embeddings matter.
+
+**Example output:**
+```
+14 chunks from 5 documents | 768-dimensional vectors | ollama nomic-embed-text
+
+query: why does the certificate need us-east-1?
+
+  0.735  01-hosting-and-delivery#3   [01-hosting-and-delivery] CloudFront requires...
+  0.677  02-cicd-pipelines#2         [02-cicd-pipelines] The certificate and...
+  0.667  02-cicd-pipelines#3         ...
+  0.656  02-cicd-pipelines#1         ...
+```
+
+The numbers (0.735, 0.677, etc.) are **relevance scores** on a scale of 0 to 1, calculated using cosine similarity. Higher = more relevant.
+
+**Why this script matters:**
+- Lets you debug retrieval quality independently from Claude's API costs
+- Shows that most RAG failures are retrieval failures, not model failures
+- Auditable — every result includes a citation label (`01-hosting-and-delivery#3`) you can verify by opening the file
+
+#### common.py — Shared Plumbing (Read Once, Then Forget)
+
+Every numbered step imports from `common.py`, keeping the scripts focused on concepts rather than boilerplate. It provides:
+
+**Client factory:**
+- `make_client()` — Creates a Claude SDK client with credential error handling
+- `make_async_client()` — Async version (needed for MCP in Steps 04-05)
+
+**Model configuration:**
+```bash
+LAB_MODEL=claude-haiku-4-5 python 03_rag_single_call.py  # override the default
+```
+
+**Capability detection:**
+- `effort_options()` — Returns effort parameters only if the model supports them
+- `thinking_options()` — Returns thinking config only if the model supports it
+
+**Why capability detection matters:** Claude Opus 5 has `effort` and adaptive thinking; Haiku 4.5 doesn't. Rather than maintain a hardcoded list, it asks the Models API once per process.
+
+**Error handling:**
+```python
+with api_errors():
+    # API calls here
+```
+Catches authentication errors, connection errors, rate limits. Gives readable messages instead of stack traces.
+
+**Token meter:**
+```python
+meter = Meter()
+meter.add(response)
+meter.report("(step 03)")
+```
+Tracks all API calls in a step and prints:
+```
+API calls        : 2
+input tokens     : 5,795
+output tokens    : 681
+estimated cost   : $0.0460
+```
+
+**Response parser:**
+```python
+text_of(response)  # Safely extract text from response.content
+```
+`response.content` is a list of typed blocks (text, thinking, tool-use). This handles the extraction without crashing when thinking or tools are enabled.
+
+**Logging to stderr:**
+```python
+log("message")  # Print to stderr, not stdout
+```
+Step 04's MCP server speaks JSON-RPC over stdout; a stray `print()` corrupts the protocol stream.
+
+---
+
 ## What is deliberately left out
 
 So you know these exist rather than discovering them by surprise:
